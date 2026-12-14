@@ -1,0 +1,75 @@
+<resources>
+    <string name="app_name">Edge Gateway</string>
+
+    <!-- Navigation -->
+    <string name="nav_dashboard">Шлюз</string>
+    <string name="nav_providers">Провайдеры</string>
+    <string name="nav_settings">Настройки</string>
+
+    <!-- Status & Controls -->
+    <string name="status_running">Шлюз активен</string>
+    <string name="status_starting">Запуск сервера…</string>
+    <string name="status_stopped">Шлюз остановлен</string>
+    <string name="status_error">Ошибка запуска</string>
+    <string name="action_start">Запустить</string>
+    <string name="action_stop">Остановить</string>
+    <string name="action_restart">Перезапустить</string>
+    <string name="action_copy_url">Копировать URL</string>
+    <string name="action_copied">Скопировано в буфер обмена</string>
+    <string name="config_changed_banner">Настройки изменены — перезапустите шлюз для применения</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_name">Edge AI Gateway 24/7</string>
+    <string name="notif_channel_desc">Постоянное уведомление фонового ИИ-шлюза</string>
+    <string name="notif_title">Edge AI Gateway</string>
+    <string name="notif_permission_title">Разрешите уведомления</string>
+    <string name="notif_permission_body">Для стабильной работы фоновой службы 24/7 на Android 13+ нужно разрешение на уведомления.</string>
+    <string name="notif_permission_grant">Разрешить</string>
+
+    <!-- Providers -->
+    <string name="providers_title">Провайдеры и маршрутизация</string>
+    <string name="providers_subtitle">Приоритет сверху вниз. Провайдеры без списка моделей работают как универсальный фоллбэк.</string>
+    <string name="provider_add">Добавить провайдера</string>
+    <string name="provider_edit">Редактировать провайдера</string>
+    <string name="provider_name_label">Название провайдера</string>
+    <string name="provider_name_placeholder">Например, OmniRoute PC или DeepSeek</string>
+    <string name="provider_url_label">Базовый URL (OpenAI API)</string>
+    <string name="provider_url_placeholder">http://192.168.31.123:20128/v1</string>
+    <string name="provider_key_label">API-ключ (Bearer Token)</string>
+    <string name="provider_key_placeholder">sk-… или локальный токен</string>
+    <string name="provider_models_label">Поддерживаемые модели (через запятую)</string>
+    <string name="provider_models_placeholder">auto/best-fast, deepseek-chat, auto/smart</string>
+    <string name="provider_models_helper">Оставьте пустым — провайдер станет универсальным фоллбэком для любых моделей</string>
+    <string name="provider_fallback_badge">Универсальный фоллбэк</string>
+    <string name="provider_no_key">Без ключа</string>
+    <string name="provider_empty_title">Провайдеры не настроены</string>
+    <string name="provider_empty_body">Добавьте хотя бы один OpenAI-совместимый провайдер, чтобы принимать запросы через /v1/chat/completions.</string>
+    <string name="action_save">Сохранить</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_delete">Удалить</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Параметры сервера</string>
+    <string name="settings_port_label">Порт сервера (1024–65535)</string>
+    <string name="settings_port_error">Введите число от 1024 до 65535</string>
+    <string name="settings_apply_port">Сохранить порт</string>
+    <string name="settings_service_section">Фоновая служба 24/7</string>
+    <string name="settings_autostart_title">Автозапуск после перезагрузки</string>
+    <string name="settings_autostart_desc">BootReceiver автоматически поднимает шлюз на сохранённом порту</string>
+    <string name="settings_wifilock_title">WifiLock (HIGH_PERF)</string>
+    <string name="settings_wifilock_desc">Не даёт системе переводить Wi-Fi в спящий режим при выключенном экране</string>
+    <string name="settings_wakelock_title">CPU WakeLock (PARTIAL)</string>
+    <string name="settings_wakelock_desc">Удерживает процессор активным для мгновенного отклика API</string>
+    <string name="settings_battery_opt_title">Оптимизация батареи Android</string>
+    <string name="settings_battery_opt_desc">Отключите ограничения энергосбережения, чтобы система не завершала шлюз ночью</string>
+    <string name="settings_battery_opt_action">Открыть настройки</string>
+    <string name="settings_curl_title">Пример cURL-запроса</string>
+    <string name="settings_curl_copy">Скопировать cURL</string>
+
+    <!-- Endpoints & Telemetry -->
+    <string name="endpoints_title">Конечные точки API</string>
+    <string name="endpoint_test">Тест</string>
+    <string name="logs_title">Журнал запросов</string>
+    <string name="logs_clear">Очистить</string>
+    <string name="logs_empty">Запросов пока нет. Запустите шлюз и отправьте запрос или нажмите «Тест» выше.</string>
+</resources>
