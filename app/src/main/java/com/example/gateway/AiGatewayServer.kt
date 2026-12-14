@@ -10,6 +10,8 @@ import io.ktor.server.application.call
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.plugins.origin
+import io.ktor.server.request.header
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.cacheControl
 import io.ktor.server.response.header
@@ -32,7 +34,10 @@ import java.util.concurrent.TimeUnit
 class AiGatewayServer(
     private val context: Context,
     private val port: Int,
+    private val masterHostUrl: String,
     private val providers: List<ProviderEndpoint>,
+    private val approvedClients: MutableList<ConnectedClient>,
+    private val onNewUnpairedAttempt: (ip: String, deviceName: String, tempToken: String) -> Unit,
     private val onRequestLogged: ((GatewayRequestLog) -> Unit)? = null
 ) {
     private var server: ApplicationEngine? = null
@@ -51,7 +56,10 @@ class AiGatewayServer(
             routing {
                 get("/health") {
                     val startMs = SystemClock.elapsedRealtime()
-                    call.respondText("""{"status":"ok"}""", ContentType.Application.Json)
+                    call.respondText(
+                        """{"status":"ok","node":"galaxy-a02-reserve"}""",
+                        ContentType.Application.Json
+                    )
                     onRequestLogged?.invoke(
                         GatewayRequestLog(
                             method = "GET",
@@ -83,7 +91,7 @@ class AiGatewayServer(
                     val startMs = SystemClock.elapsedRealtime()
                     val modelToOwner = linkedMapOf<String, String>()
                     activeProviders.forEach { provider ->
-                        val owner = provider.name.ifBlank { "edge-gateway" }
+                        val owner = provider.name.ifBlank { "omniroute-a02-secure" }
                         provider.models.forEach { modelId ->
                             val clean = modelId.trim()
                             if (clean.isNotEmpty() && !modelToOwner.containsKey(clean)) {
@@ -98,7 +106,7 @@ class AiGatewayServer(
                             JSONObject().apply {
                                 put("id", "default")
                                 put("object", "model")
-                                put("owned_by", "edge-gateway")
+                                put("owned_by", "omniroute-a02-secure")
                             }
                         )
                     } else {
@@ -130,6 +138,56 @@ class AiGatewayServer(
 
                 post("/v1/chat/completions") {
                     val startMs = SystemClock.elapsedRealtime()
+
+                    // Zero Trust Bearer token verification
+                    val authHeader = call.request.header(HttpHeaders.Authorization).orEmpty().trim()
+                    val token = if (authHeader.startsWith("Bearer ", ignoreCase = true)) {
+                        authHeader.substring(7).trim()
+                    } else {
+                        ""
+                    }
+
+                    val clientIp = sanitizeHeaderLabel(call.request.origin.remoteHost, "unknown")
+                    val clientName = sanitizeHeaderLabel(call.request.header("X-Device-Name"), "Unknown PC")
+
+                    val matchedClient = synchronized(approvedClients) {
+                        approvedClients.firstOrNull { client ->
+                            constantTimeTokenEquals(client.token, token)
+                        }
+                    }
+
+                    if (matchedClient == null) {
+                        val tempToken = generateSecureToken("omni_pend_")
+                        onNewUnpairedAttempt(clientIp, clientName, tempToken)
+
+                        val unauthorizedJson = JSONObject().apply {
+                            put(
+                                "error",
+                                "Unauthorized device. Scan QR code on Samsung Galaxy A02 to approve access."
+                            )
+                            put("temp_token", tempToken)
+                            put("master_hint", masterHostUrl)
+                        }.toString()
+
+                        call.respondText(
+                            unauthorizedJson,
+                            ContentType.Application.Json,
+                            HttpStatusCode.Unauthorized
+                        )
+                        onRequestLogged?.invoke(
+                            GatewayRequestLog(
+                                method = "POST",
+                                path = "/v1/chat/completions",
+                                clientLabel = "$clientName ($clientIp)",
+                                statusCode = 401,
+                                durationMs = SystemClock.elapsedRealtime() - startMs,
+                                errorMessage = "Zero Trust: ожидает QR-подтверждения"
+                            )
+                        )
+                        return@post
+                    }
+
+                    // Authorized request -> Smart proxy with SSE streaming & failover chain
                     val rawBody = call.receiveText()
                     val jsonReq = try {
                         JSONObject(rawBody)
@@ -203,6 +261,7 @@ class AiGatewayServer(
                                         path = "/v1/chat/completions",
                                         model = requestedModel.ifEmpty { null },
                                         providerName = provider.name,
+                                        clientLabel = matchedClient.deviceName,
                                         statusCode = resp.code,
                                         durationMs = SystemClock.elapsedRealtime() - startMs,
                                         isStream = isSse,
@@ -219,6 +278,7 @@ class AiGatewayServer(
                                         path = "/v1/chat/completions",
                                         model = requestedModel.ifEmpty { null },
                                         providerName = provider.name,
+                                        clientLabel = matchedClient.deviceName,
                                         statusCode = 200,
                                         durationMs = SystemClock.elapsedRealtime() - startMs,
                                         isStream = isStream,
@@ -251,6 +311,7 @@ class AiGatewayServer(
                             path = "/v1/chat/completions",
                             model = requestedModel.ifEmpty { null },
                             providerName = null,
+                            clientLabel = matchedClient.deviceName,
                             statusCode = 502,
                             durationMs = SystemClock.elapsedRealtime() - startMs,
                             isStream = isStream,

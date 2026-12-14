@@ -5,12 +5,14 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.gateway.BatteryTelemetry
+import com.example.gateway.ConnectedClient
 import com.example.gateway.GatewayConfig
 import com.example.gateway.GatewayConfigRepository
 import com.example.gateway.GatewayRequestLog
 import com.example.gateway.GatewayRuntimeState
 import com.example.gateway.GatewayService
 import com.example.gateway.GatewayStatus
+import com.example.gateway.PendingPairingAttempt
 import com.example.gateway.ProviderEndpoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -24,6 +26,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 data class EndpointTestResult(
@@ -39,8 +42,10 @@ data class GatewayUiState(
     val config: GatewayConfig = GatewayConfig(),
     val status: GatewayStatus = GatewayStatus.Stopped,
     val logs: List<GatewayRequestLog> = emptyList(),
+    val pendingPairingAttempts: List<PendingPairingAttempt> = emptyList(),
     val totalRequests: Int = 0,
     val failoverCount: Int = 0,
+    val unauthorizedCount: Int = 0,
     val wifiLockHeld: Boolean = false,
     val wakeLockHeld: Boolean = false,
     val localIp: String = "127.0.0.1",
@@ -52,11 +57,14 @@ data class GatewayUiState(
     val activePort: Int
         get() = (status as? GatewayStatus.Running)?.port ?: config.port
 
-    val baseUrlDisplay: String
-        get() = "http://$localIp:$activePort"
-
     val openAiBaseUrl: String
         get() = "http://$localIp:$activePort/v1"
+
+    val isServiceActive: Boolean
+        get() = status is GatewayStatus.Running ||
+            status is GatewayStatus.StandbyMasterOnline ||
+            status is GatewayStatus.CheckingMaster ||
+            status is GatewayStatus.Starting
 }
 
 private data class LocalTelemetry(
@@ -64,6 +72,13 @@ private data class LocalTelemetry(
     val battery: BatteryTelemetry = BatteryTelemetry(-1, false),
     val testResults: Map<String, EndpointTestResult> = emptyMap(),
     val darkMode: Boolean = true
+)
+
+private data class SecurityRuntimeSnapshot(
+    val pendingAttempts: List<PendingPairingAttempt>,
+    val unauthorizedCount: Int,
+    val wifiHeld: Boolean,
+    val wakeHeld: Boolean
 )
 
 class GatewayViewModel(application: Application) : AndroidViewModel(application) {
@@ -74,7 +89,10 @@ class GatewayViewModel(application: Application) : AndroidViewModel(application)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    private val _config = MutableStateFlow(repo.loadConfig())
+    private val _config = MutableStateFlow(repo.loadConfig().also {
+        GatewayRuntimeState.syncApprovedClients(it.approvedClients)
+    })
+
     private val _localTelemetry = MutableStateFlow(
         LocalTelemetry(
             localIp = GatewayRuntimeState.getLocalIpAddress(),
@@ -92,17 +110,21 @@ class GatewayViewModel(application: Application) : AndroidViewModel(application)
         RuntimeSnapshot(status, logs, total, failovers, fingerprint)
     }
 
-    private val locksCombined = combine(
+    private val securityCombined = combine(
+        GatewayRuntimeState.pendingPairingAttempts,
+        GatewayRuntimeState.unauthorizedCount,
         GatewayRuntimeState.wifiLockHeld,
         GatewayRuntimeState.wakeLockHeld
-    ) { wifi, wake -> wifi to wake }
+    ) { pending, unauthorized, wifi, wake ->
+        SecurityRuntimeSnapshot(pending, unauthorized, wifi, wake)
+    }
 
     val uiState: StateFlow<GatewayUiState> = combine(
         _config,
         runtimeCombined,
-        locksCombined,
+        securityCombined,
         _localTelemetry
-    ) { config, runtime, locks, local ->
+    ) { config, runtime, security, local ->
         val pendingChanges = runtime.status is GatewayStatus.Running &&
             runtime.fingerprint != null &&
             runtime.fingerprint != config.runtimeFingerprint()
@@ -111,10 +133,12 @@ class GatewayViewModel(application: Application) : AndroidViewModel(application)
             config = config,
             status = runtime.status,
             logs = runtime.logs,
+            pendingPairingAttempts = security.pendingAttempts,
             totalRequests = runtime.totalRequests,
             failoverCount = runtime.failoverCount,
-            wifiLockHeld = locks.first,
-            wakeLockHeld = locks.second,
+            unauthorizedCount = security.unauthorizedCount,
+            wifiLockHeld = security.wifiHeld,
+            wakeLockHeld = security.wakeHeld,
             localIp = local.localIp,
             battery = local.battery,
             hasPendingConfigChanges = pendingChanges,
@@ -165,12 +189,27 @@ class GatewayViewModel(application: Application) : AndroidViewModel(application)
         GatewayService.restart(getApplication())
     }
 
+    fun forceLocalReserve() {
+        refreshTelemetry()
+        GatewayService.forceLocal(getApplication())
+    }
+
+    fun recheckMasterPc() {
+        refreshTelemetry()
+        GatewayService.recheckMaster(getApplication())
+    }
+
     fun savePort(port: Int, restartIfRunning: Boolean = true) {
         repo.savePort(port)
         _config.value = repo.loadConfig()
         if (restartIfRunning && GatewayRuntimeState.status.value is GatewayStatus.Running) {
-            GatewayService.restart(getApplication())
+            GatewayService.forceLocal(getApplication())
         }
+    }
+
+    fun saveMasterHealthUrl(url: String) {
+        repo.saveMasterHealthUrl(url)
+        _config.value = repo.loadConfig()
     }
 
     fun upsertProvider(provider: ProviderEndpoint) {
@@ -211,6 +250,49 @@ class GatewayViewModel(application: Application) : AndroidViewModel(application)
         _config.value = repo.loadConfig()
     }
 
+    // Zero Trust Client Access Control
+    fun approveClient(
+        deviceName: String,
+        ipAddress: String,
+        token: String,
+        pendingAttemptId: String? = null
+    ): ConnectedClient {
+        val cleanName = deviceName.trim().ifBlank { "Trusted PC" }
+        val cleanIp = ipAddress.trim().ifBlank { "any" }
+        val cleanToken = token.trim()
+
+        val newClient = ConnectedClient(
+            deviceId = UUID.randomUUID().toString(),
+            deviceName = cleanName,
+            ipAddress = cleanIp,
+            token = cleanToken,
+            connectedAt = System.currentTimeMillis()
+        )
+
+        val updated = listOf(newClient) + _config.value.approvedClients.filterNot {
+            it.token == cleanToken
+        }
+        repo.saveApprovedClients(updated)
+        GatewayRuntimeState.syncApprovedClients(updated)
+        _config.value = repo.loadConfig()
+
+        if (pendingAttemptId != null) {
+            GatewayRuntimeState.dismissPendingAttempt(pendingAttemptId)
+        }
+        return newClient
+    }
+
+    fun revokeClient(deviceId: String) {
+        val updated = _config.value.approvedClients.filterNot { it.deviceId == deviceId }
+        repo.saveApprovedClients(updated)
+        GatewayRuntimeState.syncApprovedClients(updated)
+        _config.value = repo.loadConfig()
+    }
+
+    fun dismissPendingAttempt(attemptId: String) {
+        GatewayRuntimeState.dismissPendingAttempt(attemptId)
+    }
+
     fun updateServiceFlags(
         autoStartOnBoot: Boolean = _config.value.autoStartOnBoot,
         keepWifiLock: Boolean = _config.value.keepWifiLock,
@@ -237,7 +319,7 @@ class GatewayViewModel(application: Application) : AndroidViewModel(application)
                     testResults = state.testResults + (
                         path to EndpointTestResult(
                             path = path,
-                            error = "Сначала запустите шлюз"
+                            error = "Локальный сервер не запущен"
                         )
                         )
                 )

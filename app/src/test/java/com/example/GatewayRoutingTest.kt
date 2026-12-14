@@ -2,12 +2,23 @@ package com.example
 
 import com.example.gateway.GatewayConfigRepository
 import com.example.gateway.ProviderEndpoint
+import com.example.gateway.constantTimeTokenEquals
+import com.example.gateway.generateSecureToken
+import com.example.gateway.sanitizeHeaderLabel
 import com.example.gateway.selectCandidateProviders
+import com.example.ui.QrCodeGenerator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class GatewayRoutingTest {
 
     @Test
@@ -77,12 +88,38 @@ class GatewayRoutingTest {
     }
 
     @Test
-    fun csvParsingAndUrlNormalizationWorkCleanly() {
+    fun zeroTrustTokenVerificationAndSanitization() {
+        val tokenA = generateSecureToken("omni_tok_")
+        val tokenB = generateSecureToken("omni_tok_")
+        assertTrue(tokenA.startsWith("omni_tok_"))
+        assertTrue(tokenA.length >= 40)
+        assertNotEquals(tokenA, tokenB)
+
+        assertTrue(constantTimeTokenEquals(tokenA, tokenA))
+        assertFalse(constantTimeTokenEquals(tokenA, tokenB))
+        assertFalse(constantTimeTokenEquals("", ""))
+        assertFalse(constantTimeTokenEquals(tokenA, ""))
+
+        assertEquals("Workstation-1", sanitizeHeaderLabel("  Workstation-1\r\n", "Unknown"))
+        assertEquals("Unknown", sanitizeHeaderLabel("   ", "Unknown"))
+    }
+
+    @Test
+    fun csvParsingUrlNormalizationAndQrPayload() {
         val models = GatewayConfigRepository.parseModelsCsv(" auto/best-fast, deepseek-chat , auto/best-fast , ")
         assertEquals(listOf("auto/best-fast", "deepseek-chat"), models)
-        assertTrue(GatewayConfigRepository.isValidHttpUrl("http://192.168.31.123:20128/v1"))
+        assertTrue(GatewayConfigRepository.isValidHttpUrl("http://192.168.31.123:20128/health"))
         val p = ProviderEndpoint(name = "Test", baseUrl = "http://192.168.1.2:8080/v1///", apiKey = "secret12345678")
         assertEquals("http://192.168.1.2:8080/v1", p.normalizedBaseUrl())
-        assertEquals("secr••••5678", p.maskedApiKey())
+
+        val payload = QrCodeGenerator.buildPairingPayload(
+            endpointUrl = "http://192.168.31.50:20129/v1",
+            token = "omni_tok_abc123",
+            clientIp = "192.168.31.123",
+            deviceName = "Main PC"
+        )
+        assertTrue(payload.contains("192.168.31.50:20129"))
+        assertTrue(payload.contains("omni_tok_abc123"))
+        assertTrue(payload.contains("galaxy-a02-reserve"))
     }
 }

@@ -3,25 +3,49 @@
 
     <!-- Navigation -->
     <string name="nav_dashboard">Шлюз</string>
+    <string name="nav_clients">Клиенты</string>
     <string name="nav_providers">Провайдеры</string>
     <string name="nav_settings">Настройки</string>
 
     <!-- Status & Controls -->
-    <string name="status_running">Шлюз активен</string>
+    <string name="status_running">Резервный шлюз активен</string>
+    <string name="status_checking_master">Проверка главного ПК…</string>
+    <string name="status_master_online">Основной ПК онлайн</string>
     <string name="status_starting">Запуск сервера…</string>
     <string name="status_stopped">Шлюз остановлен</string>
     <string name="status_error">Ошибка запуска</string>
     <string name="action_start">Запустить</string>
     <string name="action_stop">Остановить</string>
     <string name="action_restart">Перезапустить</string>
+    <string name="action_recheck_master">Проверить ПК</string>
+    <string name="action_force_local">Запустить резерв локально</string>
     <string name="action_copy_url">Копировать URL</string>
     <string name="action_copied">Скопировано в буфер обмена</string>
     <string name="config_changed_banner">Настройки изменены — перезапустите шлюз для применения</string>
 
+    <!-- Zero Trust & QR Pairing -->
+    <string name="clients_title">Zero Trust доступ</string>
+    <string name="clients_subtitle">Только одобренные клиенты с Bearer-токеном могут отправлять запросы в /v1/chat/completions.</string>
+    <string name="clients_generate_qr">Создать QR-код</string>
+    <string name="clients_pending_title">Ожидают подтверждения (HTTP 401)</string>
+    <string name="clients_trusted_title">Доверенные клиенты</string>
+    <string name="clients_empty_title">Нет доверенных клиентов</string>
+    <string name="clients_empty_body">Создайте QR-код для нового ПК или дождитесь запроса от клиента, чтобы одобрить доступ.</string>
+    <string name="clients_revoke">Отозвать доступ</string>
+    <string name="clients_approve">Одобрить</string>
+    <string name="clients_reject">Отклонить</string>
+    <string name="clients_show_qr">Показать QR</string>
+    <string name="qr_dialog_title">QR-код подключения</string>
+    <string name="qr_dialog_subtitle">Отсканируйте QR-код на клиентском ПК или скопируйте Bearer Token для авторизации.</string>
+    <string name="qr_device_name_label">Имя устройства</string>
+    <string name="qr_device_ip_label">IP-адрес клиента</string>
+    <string name="qr_copy_token">Копировать токен</string>
+    <string name="qr_copy_json">Копировать JSON</string>
+
     <!-- Notifications -->
     <string name="notif_channel_name">Edge AI Gateway 24/7</string>
     <string name="notif_channel_desc">Постоянное уведомление фонового ИИ-шлюза</string>
-    <string name="notif_title">Edge AI Gateway</string>
+    <string name="notif_title">OmniRoute Edge Gateway</string>
     <string name="notif_permission_title">Разрешите уведомления</string>
     <string name="notif_permission_body">Для стабильной работы фоновой службы 24/7 на Android 13+ нужно разрешение на уведомления.</string>
     <string name="notif_permission_grant">Разрешить</string>
@@ -53,17 +77,20 @@
     <string name="settings_port_label">Порт сервера (1024–65535)</string>
     <string name="settings_port_error">Введите число от 1024 до 65535</string>
     <string name="settings_apply_port">Сохранить порт</string>
+    <string name="settings_master_url_label">URL проверки главного ПК (/health)</string>
+    <string name="settings_master_url_error">Введите корректный http:// или https:// URL</string>
+    <string name="settings_apply_master_url">Сохранить адрес ПК</string>
     <string name="settings_service_section">Фоновая служба 24/7</string>
     <string name="settings_autostart_title">Автозапуск после перезагрузки</string>
     <string name="settings_autostart_desc">BootReceiver автоматически поднимает шлюз на сохранённом порту</string>
     <string name="settings_wifilock_title">WifiLock (HIGH_PERF)</string>
-    <string name="settings_wifilock_desc">Не даёт системе переводить Wi-Fi в спящий режим при выключенном экране</string>
+    <string name="settings_wifilock_desc">Не даёт One UI Core переводить Wi-Fi в спящий режим при выключенном экране</string>
     <string name="settings_wakelock_title">CPU WakeLock (PARTIAL)</string>
     <string name="settings_wakelock_desc">Удерживает процессор активным для мгновенного отклика API</string>
     <string name="settings_battery_opt_title">Оптимизация батареи Android</string>
     <string name="settings_battery_opt_desc">Отключите ограничения энергосбережения, чтобы система не завершала шлюз ночью</string>
     <string name="settings_battery_opt_action">Открыть настройки</string>
-    <string name="settings_curl_title">Пример cURL-запроса</string>
+    <string name="settings_curl_title">Пример cURL-запроса (Zero Trust)</string>
     <string name="settings_curl_copy">Скопировать cURL</string>
 
     <!-- Endpoints & Telemetry -->

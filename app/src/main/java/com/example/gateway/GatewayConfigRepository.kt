@@ -19,14 +19,22 @@ class GatewayConfigRepository(context: Context) {
             GatewayConfig.DEFAULT_PORT
         }
 
+        val masterUrl = prefs.getString(KEY_MASTER_HEALTH_URL, GatewayConfig.DEFAULT_MASTER_HEALTH_URL)
+            ?.trim()
+            ?.takeIf { isValidHttpUrl(it) }
+            ?: GatewayConfig.DEFAULT_MASTER_HEALTH_URL
+
         val providers = loadProviders()
+        val approvedClients = loadApprovedClients()
         val autoStart = prefs.getBoolean(KEY_AUTO_START_ON_BOOT, true)
         val wifiLock = prefs.getBoolean(KEY_KEEP_WIFI_LOCK, true)
         val wakeLock = prefs.getBoolean(KEY_KEEP_WAKE_LOCK, true)
 
         return GatewayConfig(
             port = validPort,
+            masterHostUrl = masterUrl,
             providers = providers,
+            approvedClients = approvedClients,
             autoStartOnBoot = autoStart,
             keepWifiLock = wifiLock,
             keepWakeLock = wakeLock
@@ -38,6 +46,12 @@ class GatewayConfigRepository(context: Context) {
             "Port must be between ${GatewayConfig.MIN_PORT} and ${GatewayConfig.MAX_PORT}"
         }
         prefs.edit().putInt(KEY_SERVER_PORT, port).apply()
+    }
+
+    fun saveMasterHealthUrl(url: String) {
+        val clean = url.trim()
+        require(isValidHttpUrl(clean)) { "Master health URL must start with http:// or https://" }
+        prefs.edit().putString(KEY_MASTER_HEALTH_URL, clean).apply()
     }
 
     fun saveProviders(providers: List<ProviderEndpoint>) {
@@ -60,6 +74,21 @@ class GatewayConfigRepository(context: Context) {
         prefs.edit().putString(KEY_PROVIDERS_JSON, arr.toString()).apply()
     }
 
+    fun saveApprovedClients(clients: List<ConnectedClient>) {
+        val arr = JSONArray()
+        clients.forEach { client ->
+            val obj = JSONObject().apply {
+                put("deviceId", client.deviceId)
+                put("deviceName", client.deviceName.trim())
+                put("ipAddress", client.ipAddress.trim())
+                put("token", client.token.trim())
+                put("connectedAt", client.connectedAt)
+            }
+            arr.put(obj)
+        }
+        prefs.edit().putString(KEY_APPROVED_CLIENTS_JSON, arr.toString()).apply()
+    }
+
     fun saveServiceFlags(
         autoStartOnBoot: Boolean,
         keepWifiLock: Boolean,
@@ -72,13 +101,37 @@ class GatewayConfigRepository(context: Context) {
             .apply()
     }
 
+    private fun loadApprovedClients(): List<ConnectedClient> {
+        val jsonStr = prefs.getString(KEY_APPROVED_CLIENTS_JSON, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(jsonStr)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val token = obj.optString("token", "").trim()
+                    if (token.isEmpty()) continue
+                    add(
+                        ConnectedClient(
+                            deviceId = obj.optString("deviceId", "").ifBlank { UUID.randomUUID().toString() },
+                            deviceName = obj.optString("deviceName", "Trusted Device").ifBlank { "Trusted Device" },
+                            ipAddress = obj.optString("ipAddress", "").trim(),
+                            token = token,
+                            connectedAt = obj.optLong("connectedAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun loadProviders(): List<ProviderEndpoint> {
         val jsonStr = prefs.getString(KEY_PROVIDERS_JSON, null)
         if (jsonStr != null) {
             return parseProvidersJson(jsonStr)
         }
 
-        // Backward compatibility with legacy single-provider keys
         val legacyUrl = prefs.getString(KEY_LEGACY_PROVIDER_URL, null)
         val legacyKey = prefs.getString(KEY_LEGACY_PROVIDER_KEY, null)
         val legacyModels = prefs.getString(KEY_LEGACY_PROVIDER_MODELS, null)
@@ -97,7 +150,6 @@ class GatewayConfigRepository(context: Context) {
             return migrated
         }
 
-        // Initial default entry so the gateway is ready out of the box and editable by user
         val initial = listOf(
             ProviderEndpoint(
                 id = "default-omniroute",
@@ -147,12 +199,13 @@ class GatewayConfigRepository(context: Context) {
     companion object {
         const val PREFS_NAME = "GatewayPrefs"
         const val KEY_SERVER_PORT = "server_port"
+        const val KEY_MASTER_HEALTH_URL = "master_health_url"
         const val KEY_PROVIDERS_JSON = "providers_json"
+        const val KEY_APPROVED_CLIENTS_JSON = "approved_clients_json"
         const val KEY_AUTO_START_ON_BOOT = "auto_start_on_boot"
         const val KEY_KEEP_WIFI_LOCK = "keep_wifi_lock"
         const val KEY_KEEP_WAKE_LOCK = "keep_wake_lock"
 
-        // Legacy keys from initial prototype
         private const val KEY_LEGACY_PROVIDER_URL = "provider_url"
         private const val KEY_LEGACY_PROVIDER_KEY = "provider_key"
         private const val KEY_LEGACY_PROVIDER_MODELS = "provider_models"

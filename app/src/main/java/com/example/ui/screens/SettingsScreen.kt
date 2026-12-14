@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -71,19 +72,27 @@ private val QUICK_PORTS = listOf(20129, 8080, 11434, 3000)
 fun SettingsScreen(
     uiState: GatewayUiState,
     onSavePort: (Int) -> Unit,
+    onSaveMasterHealthUrl: (String) -> Unit,
     onUpdateServiceFlags: (autoStartOnBoot: Boolean, keepWifiLock: Boolean, keepWakeLock: Boolean) -> Unit,
     onCopyCurl: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var portInput by remember { mutableStateOf(uiState.config.port.toString()) }
+    var masterUrlInput by remember { mutableStateOf(uiState.config.masterHostUrl) }
 
     LaunchedEffect(uiState.config.port) {
         portInput = uiState.config.port.toString()
     }
+    LaunchedEffect(uiState.config.masterHostUrl) {
+        masterUrlInput = uiState.config.masterHostUrl
+    }
 
     val validatedPort = GatewayConfigRepository.validatePort(portInput)
     val isPortChanged = validatedPort != null && validatedPort != uiState.config.port
+
+    val isMasterUrlValid = GatewayConfigRepository.isValidHttpUrl(masterUrlInput)
+    val isMasterUrlChanged = isMasterUrlValid && masterUrlInput.trim() != uiState.config.masterHostUrl
 
     val sampleModel = uiState.config.providers
         .firstOrNull { it.enabled && it.models.isNotEmpty() }
@@ -91,8 +100,12 @@ fun SettingsScreen(
         ?.firstOrNull()
         ?: "auto/best-fast"
 
+    val sampleToken = uiState.config.approvedClients.firstOrNull()?.token ?: "YOUR_ZERO_TRUST_TOKEN"
+
     val curlCommand = """curl -N http://${uiState.localIp}:${uiState.config.port}/v1/chat/completions \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $sampleToken" \
+  -H "X-Device-Name: Main-PC" \
   -d '{"model":"$sampleModel","stream":true,"messages":[{"role":"user","content":"Привет!"}]}'"""
 
     Box(
@@ -114,7 +127,78 @@ fun SettingsScreen(
                 )
             }
 
-            // 1. Dynamic Port Configuration Card
+            // 1. Master PC Health Check Endpoint Card
+            item(key = "master_pc_card") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DesktopWindows,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Главный ПК (авто-резервирование)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = masterUrlInput,
+                            onValueChange = { masterUrlInput = it },
+                            label = { Text(stringResource(R.string.settings_master_url_label)) },
+                            singleLine = true,
+                            isError = masterUrlInput.isNotEmpty() && !isMasterUrlValid,
+                            supportingText = {
+                                if (masterUrlInput.isNotEmpty() && !isMasterUrlValid) {
+                                    Text(stringResource(R.string.settings_master_url_error))
+                                } else {
+                                    Text("Если отвечает HTTP 200 — телефон ждёт в режиме standby; иначе поднимает резерв.")
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("master_health_url_input")
+                        )
+
+                        Button(
+                            onClick = { onSaveMasterHealthUrl(masterUrlInput.trim()) },
+                            enabled = isMasterUrlChanged,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("save_master_url_button"),
+                            shape = MaterialTheme.shapes.medium
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.settings_apply_master_url))
+                        }
+                    }
+                }
+            }
+
+            // 2. Dynamic Port Configuration Card
             item(key = "port_card") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -209,7 +293,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. 24/7 Service & Locks Card
+            // 3. 24/7 Service & Locks Card
             item(key = "service_flags_card") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -281,7 +365,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Battery Optimization Shortcut Card
+            // 4. Battery Optimization Shortcut Card
             item(key = "battery_opt_card") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -337,7 +421,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. cURL Quick Integration Card
+            // 5. cURL Quick Integration Card (with Zero Trust Bearer Header)
             item(key = "curl_card") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),

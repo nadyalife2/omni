@@ -28,10 +28,14 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -48,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,8 +71,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.gateway.GatewayStatus
 import com.example.ui.GatewayViewModel
+import com.example.ui.screens.ClientsScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.ProvidersScreen
+import com.example.ui.screens.QrDialogRequest
+import com.example.ui.screens.QrPairingDialog
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.EdgeGatewayTheme
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -84,6 +92,12 @@ private enum class GatewayTab(
         labelRes = R.string.nav_dashboard,
         selectedIcon = Icons.Filled.Hub,
         unselectedIcon = Icons.Outlined.Hub
+    ),
+    Clients(
+        route = "clients",
+        labelRes = R.string.nav_clients,
+        selectedIcon = Icons.Filled.Security,
+        unselectedIcon = Icons.Outlined.Security
     ),
     Providers(
         route = "providers",
@@ -123,6 +137,25 @@ private fun EdgeGatewayApp(viewModel: GatewayViewModel) {
     val coroutineScope = rememberCoroutineScope()
 
     var currentTab by rememberSaveable { mutableStateOf(GatewayTab.Dashboard) }
+    var activeQrRequest by remember { mutableStateOf<QrDialogRequest?>(null) }
+    var lastAutoShownAttemptId by remember { mutableStateOf<String?>(null) }
+
+    // Automatically open QR pairing dialog when a new unauthorized HTTP 401 attempt arrives
+    val latestPending = uiState.pendingPairingAttempts.firstOrNull()
+    LaunchedEffect(latestPending?.id) {
+        if (latestPending != null &&
+            latestPending.id != lastAutoShownAttemptId &&
+            activeQrRequest == null
+        ) {
+            lastAutoShownAttemptId = latestPending.id
+            activeQrRequest = QrDialogRequest(
+                initialDeviceName = latestPending.deviceName,
+                initialIpAddress = latestPending.ipAddress,
+                token = latestPending.tempToken,
+                pendingAttemptId = latestPending.id
+            )
+        }
+    }
 
     // Handle back button on secondary tabs
     BackHandler(enabled = currentTab != GatewayTab.Dashboard) {
@@ -161,6 +194,8 @@ private fun EdgeGatewayApp(viewModel: GatewayViewModel) {
         clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
         showMessage(context.getString(R.string.action_copied))
     }
+
+    val pendingCount = uiState.pendingPairingAttempts.size
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 840.dp
@@ -203,28 +238,32 @@ private fun EdgeGatewayApp(viewModel: GatewayViewModel) {
                             )
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = if (uiState.status is GatewayStatus.Running) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                color = when (uiState.status) {
+                                    is GatewayStatus.Running -> MaterialTheme.colorScheme.tertiaryContainer
+                                    is GatewayStatus.StandbyMasterOnline -> MaterialTheme.colorScheme.primaryContainer
+                                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
                                 },
                                 border = BorderStroke(
                                     1.dp,
-                                    if (uiState.status is GatewayStatus.Running) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
+                                    when (uiState.status) {
+                                        is GatewayStatus.Running -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
+                                        is GatewayStatus.StandbyMasterOnline -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                        else -> MaterialTheme.colorScheme.outlineVariant
                                     }
                                 )
                             ) {
                                 Text(
-                                    text = ":${uiState.activePort}",
+                                    text = if (uiState.status is GatewayStatus.StandbyMasterOnline) {
+                                        "STANDBY"
+                                    } else {
+                                        ":${uiState.activePort}"
+                                    },
                                     fontFamily = JetBrainsMonoFamily,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (uiState.status is GatewayStatus.Running) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = when (uiState.status) {
+                                        is GatewayStatus.Running -> MaterialTheme.colorScheme.tertiary
+                                        is GatewayStatus.StandbyMasterOnline -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
@@ -255,9 +294,10 @@ private fun EdgeGatewayApp(viewModel: GatewayViewModel) {
                                 selected = selected,
                                 onClick = { currentTab = tab },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = stringResource(tab.labelRes)
+                                    TabIconWithBadge(
+                                        tab = tab,
+                                        selected = selected,
+                                        pendingCount = if (tab == GatewayTab.Clients) pendingCount else 0
                                     )
                                 },
                                 label = { Text(text = stringResource(tab.labelRes)) },
@@ -283,9 +323,10 @@ private fun EdgeGatewayApp(viewModel: GatewayViewModel) {
                                 selected = selected,
                                 onClick = { currentTab = tab },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = stringResource(tab.labelRes)
+                                    TabIconWithBadge(
+                                        tab = tab,
+                                        selected = selected,
+                                        pendingCount = if (tab == GatewayTab.Clients) pendingCount else 0
                                     )
                                 },
                                 label = { Text(text = stringResource(tab.labelRes)) },
@@ -313,9 +354,37 @@ private fun EdgeGatewayApp(viewModel: GatewayViewModel) {
                         },
                         onStopGateway = { viewModel.stopGateway() },
                         onRestartGateway = { viewModel.restartGateway() },
+                        onForceLocalReserve = { viewModel.forceLocalReserve() },
+                        onRecheckMaster = { viewModel.recheckMasterPc() },
+                        onOpenQrDialog = { req -> activeQrRequest = req },
                         onCopyUrl = { url -> copyToClipboard("Gateway URL", url) },
                         onTestEndpoint = { path -> viewModel.testLocalEndpoint(path) },
                         onClearLogs = { viewModel.clearLogs() },
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    GatewayTab.Clients -> ClientsScreen(
+                        trustedClients = uiState.config.approvedClients,
+                        pendingAttempts = uiState.pendingPairingAttempts,
+                        onOpenQrGenerator = { req -> activeQrRequest = req },
+                        onApprovePending = { attempt ->
+                            viewModel.approveClient(
+                                deviceName = attempt.deviceName,
+                                ipAddress = attempt.ipAddress,
+                                token = attempt.tempToken,
+                                pendingAttemptId = attempt.id
+                            )
+                            showMessage("Доступ одобрен: ${attempt.deviceName}")
+                        },
+                        onRejectPending = { attemptId ->
+                            viewModel.dismissPendingAttempt(attemptId)
+                            showMessage("Запрос отклонён")
+                        },
+                        onRevokeClient = { deviceId ->
+                            viewModel.revokeClient(deviceId)
+                            showMessage("Доступ клиента отозван")
+                        },
+                        onCopyToken = { token -> copyToClipboard("Bearer Token", token) },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -351,6 +420,10 @@ private fun EdgeGatewayApp(viewModel: GatewayViewModel) {
                                 }
                             )
                         },
+                        onSaveMasterHealthUrl = { url ->
+                            viewModel.saveMasterHealthUrl(url)
+                            showMessage("Адрес главного ПК сохранён")
+                        },
                         onUpdateServiceFlags = { autoBoot, wifi, wake ->
                             viewModel.updateServiceFlags(
                                 autoStartOnBoot = autoBoot,
@@ -364,5 +437,52 @@ private fun EdgeGatewayApp(viewModel: GatewayViewModel) {
                 }
             }
         }
+    }
+
+    activeQrRequest?.let { qrRequest ->
+        QrPairingDialog(
+            request = qrRequest,
+            gatewayEndpointUrl = uiState.openAiBaseUrl,
+            onDismiss = { activeQrRequest = null },
+            onCopyText = { label, value -> copyToClipboard(label, value) },
+            onConfirmApprove = { deviceName, ipAddress, token, pendingId ->
+                viewModel.approveClient(
+                    deviceName = deviceName,
+                    ipAddress = ipAddress,
+                    token = token,
+                    pendingAttemptId = pendingId
+                )
+                activeQrRequest = null
+                showMessage("Клиент «$deviceName» добавлен в доверенные")
+            }
+        )
+    }
+}
+
+@Composable
+private fun TabIconWithBadge(
+    tab: GatewayTab,
+    selected: Boolean,
+    pendingCount: Int
+) {
+    val icon = if (selected) tab.selectedIcon else tab.unselectedIcon
+    if (pendingCount > 0) {
+        BadgedBox(
+            badge = {
+                Badge {
+                    Text(text = pendingCount.coerceAtMost(99).toString())
+                }
+            }
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = stringResource(tab.labelRes)
+            )
+        }
+    } else {
+        Icon(
+            imageVector = icon,
+            contentDescription = stringResource(tab.labelRes)
+        )
     }
 }

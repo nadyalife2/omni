@@ -19,11 +19,17 @@ import com.example.MainActivity
 import com.example.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 
 class GatewayService : Service() {
 
@@ -33,14 +39,29 @@ class GatewayService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var gatewayServer: AiGatewayServer? = null
+    private var masterWatchdogJob: Job? = null
+
+    private val healthCheckClient = OkHttpClient.Builder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .writeTimeout(3, TimeUnit.SECONDS)
+        .build()
 
     companion object {
         const val ACTION_START = "com.example.gateway.START_GATEWAY"
         const val ACTION_STOP = "com.example.gateway.STOP_GATEWAY"
         const val ACTION_RESTART = "com.example.gateway.RESTART_GATEWAY"
+        const val ACTION_FORCE_LOCAL = "com.example.gateway.FORCE_LOCAL_GATEWAY"
+        const val ACTION_RECHECK_MASTER = "com.example.gateway.RECHECK_MASTER"
+
+        const val NOTIF_MASTER_ONLINE = "🟢 OmniRoute уже запущен на основном ПК"
+        const val NOTIF_RESERVE_ACTIVE = "🟡 Резервный OmniRoute активирован на Galaxy A02"
 
         private const val NOTIF_ID = 1001
+        private const val PAIRING_NOTIF_ID = 1002
         private const val CHANNEL_ID = "EdgeGatewayServiceChannel"
+        private const val PAIRING_CHANNEL_ID = "EdgeGatewayPairingChannel"
+        private const val WATCHDOG_INTERVAL_MS = 30_000L
 
         fun start(context: Context) {
             val intent = Intent(context, GatewayService::class.java).apply {
@@ -52,6 +73,20 @@ class GatewayService : Service() {
         fun restart(context: Context) {
             val intent = Intent(context, GatewayService::class.java).apply {
                 action = ACTION_RESTART
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun forceLocal(context: Context) {
+            val intent = Intent(context, GatewayService::class.java).apply {
+                action = ACTION_FORCE_LOCAL
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun recheckMaster(context: Context) {
+            val intent = Intent(context, GatewayService::class.java).apply {
+                action = ACTION_RECHECK_MASTER
             }
             ContextCompat.startForegroundService(context, intent)
         }
@@ -68,7 +103,7 @@ class GatewayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
+        createNotificationChannels()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -76,7 +111,7 @@ class GatewayService : Service() {
             ACTION_STOP -> {
                 serviceScope.launch {
                     lifecycleMutex.withLock {
-                        stopGatewayInternal()
+                        stopGatewayInternal(resetStatus = true)
                     }
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -84,22 +119,34 @@ class GatewayService : Service() {
                 return START_NOT_STICKY
             }
 
-            ACTION_RESTART -> {
+            ACTION_FORCE_LOCAL -> {
                 promoteToForeground(getString(R.string.status_starting))
                 serviceScope.launch {
                     lifecycleMutex.withLock {
-                        stopGatewayInternal()
-                        startGatewayInternal()
+                        stopGatewayInternal(resetStatus = false)
+                        startWithMode(skipMasterCheck = true)
+                    }
+                }
+                return START_STICKY
+            }
+
+            ACTION_RESTART, ACTION_RECHECK_MASTER -> {
+                promoteToForeground(getString(R.string.status_checking_master))
+                serviceScope.launch {
+                    lifecycleMutex.withLock {
+                        stopGatewayInternal(resetStatus = false)
+                        startWithMode(skipMasterCheck = false)
                     }
                 }
                 return START_STICKY
             }
 
             else -> {
-                promoteToForeground(getString(R.string.status_starting))
+                promoteToForeground(getString(R.string.status_checking_master))
                 serviceScope.launch {
                     lifecycleMutex.withLock {
-                        startGatewayInternal()
+                        if (gatewayServer != null) return@withLock
+                        startWithMode(skipMasterCheck = false)
                     }
                 }
                 return START_STICKY
@@ -126,76 +173,181 @@ class GatewayService : Service() {
         manager?.notify(NOTIF_ID, createNotification(statusText))
     }
 
-    private fun startGatewayInternal() {
-        if (gatewayServer != null) return
+    private fun postPairingAlertNotification(clientName: String, clientIp: String) {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            2,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
-        GatewayRuntimeState.setStatus(GatewayStatus.Starting)
+        val notification = NotificationCompat.Builder(this, PAIRING_CHANNEL_ID)
+            .setContentTitle("Запрос доступа Zero Trust")
+            .setContentText("$clientName ($clientIp) — откройте QR-код для подтверждения")
+            .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(pendingIntent)
+            .build()
 
+        val manager = getSystemService(NotificationManager::class.java)
+        manager?.notify(PAIRING_NOTIF_ID, notification)
+    }
+
+    private fun acquireSystemLocks(config: GatewayConfig) {
+        // 1. CPU WakeLock (PARTIAL_WAKE_LOCK)
+        if (config.keepWakeLock && wakeLock?.isHeld != true) {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "EdgeGateway::CpuWakeLock"
+            ).apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }
+
+        // 2. WifiLock (WIFI_MODE_FULL_HIGH_PERF) to prevent One UI Core Wi-Fi sleep
+        if (config.keepWifiLock && wifiLock?.isHeld != true) {
+            val wifiManager =
+                applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
+            wifiLock = wifiManager.createWifiLock(
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                "EdgeGateway::WifiLock"
+            ).apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }
+
+        GatewayRuntimeState.setLocksState(
+            wifiHeld = wifiLock?.isHeld == true,
+            wakeHeld = wakeLock?.isHeld == true
+        )
+    }
+
+    private fun checkMasterPcHealthy(masterHealthUrl: String): Boolean {
+        if (!GatewayConfigRepository.isValidHttpUrl(masterHealthUrl)) return false
+        return try {
+            val req = Request.Builder()
+                .url(masterHealthUrl)
+                .get()
+                .build()
+            healthCheckClient.newCall(req).execute().use { resp ->
+                resp.code == 200
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun startWithMode(skipMasterCheck: Boolean) {
         val repo = GatewayConfigRepository(applicationContext)
         val config = repo.loadConfig()
 
+        GatewayRuntimeState.syncApprovedClients(config.approvedClients)
+        acquireSystemLocks(config)
+
+        if (!skipMasterCheck) {
+            GatewayRuntimeState.setStatus(GatewayStatus.CheckingMaster)
+            val masterAlive = checkMasterPcHealthy(config.masterHostUrl)
+            if (masterAlive) {
+                // Master PC is reachable (HTTP 200) -> stay in standby, do NOT start local server
+                GatewayRuntimeState.setStatus(
+                    GatewayStatus.StandbyMasterOnline(
+                        masterHealthUrl = config.masterHostUrl,
+                        checkedAtMs = System.currentTimeMillis()
+                    )
+                )
+                updateNotification(NOTIF_MASTER_ONLINE)
+                startMasterWatchdog(config.masterHostUrl)
+                return
+            }
+        }
+
+        // Master PC unavailable (or forced local reserve) -> launch local Ktor CIO AiGatewayServer
+        startLocalReserveServer(config, forcedLocal = skipMasterCheck)
+    }
+
+    private fun startMasterWatchdog(masterHealthUrl: String) {
+        masterWatchdogJob?.cancel()
+        masterWatchdogJob = serviceScope.launch {
+            while (isActive) {
+                delay(WATCHDOG_INTERVAL_MS)
+                val stillAlive = checkMasterPcHealthy(masterHealthUrl)
+                if (!stillAlive) {
+                    lifecycleMutex.withLock {
+                        if (gatewayServer == null &&
+                            GatewayRuntimeState.status.value is GatewayStatus.StandbyMasterOnline
+                        ) {
+                            val latestConfig = GatewayConfigRepository(applicationContext).loadConfig()
+                            GatewayRuntimeState.syncApprovedClients(latestConfig.approvedClients)
+                            startLocalReserveServer(latestConfig, forcedLocal = false)
+                        }
+                    }
+                    break
+                } else {
+                    GatewayRuntimeState.setStatus(
+                        GatewayStatus.StandbyMasterOnline(
+                            masterHealthUrl = masterHealthUrl,
+                            checkedAtMs = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startLocalReserveServer(config: GatewayConfig, forcedLocal: Boolean) {
+        masterWatchdogJob?.cancel()
+        masterWatchdogJob = null
+
+        if (gatewayServer != null) return
+        GatewayRuntimeState.setStatus(GatewayStatus.Starting)
+
         try {
-            // 1. Acquire CPU WakeLock if enabled
-            if (config.keepWakeLock) {
-                val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-                wakeLock = powerManager.newWakeLock(
-                    PowerManager.PARTIAL_WAKE_LOCK,
-                    "EdgeGateway::CpuWakeLock"
-                ).apply {
-                    setReferenceCounted(false)
-                    acquire()
-                }
-            }
-
-            // 2. Acquire WifiLock (WIFI_MODE_FULL_HIGH_PERF) so Wi-Fi stays active with screen off
-            if (config.keepWifiLock) {
-                val wifiManager =
-                    applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                @Suppress("DEPRECATION")
-                wifiLock = wifiManager.createWifiLock(
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF,
-                    "EdgeGateway::WifiLock"
-                ).apply {
-                    setReferenceCounted(false)
-                    acquire()
-                }
-            }
-
-            GatewayRuntimeState.setLocksState(
-                wifiHeld = wifiLock?.isHeld == true,
-                wakeHeld = wakeLock?.isHeld == true
-            )
-
-            // 3. Start Ktor CIO server on configured port with configured providers
             val server = AiGatewayServer(
                 context = applicationContext,
                 port = config.port,
+                masterHostUrl = config.masterHostUrl,
                 providers = config.providers,
+                approvedClients = GatewayRuntimeState.liveApprovedClients,
+                onNewUnpairedAttempt = { ip, deviceName, tempToken ->
+                    GatewayRuntimeState.recordUnpairedAttempt(ip, deviceName, tempToken)
+                    postPairingAlertNotification(deviceName, ip)
+                },
                 onRequestLogged = { entry -> GatewayRuntimeState.recordRequest(entry) }
             )
             server.start()
             gatewayServer = server
 
             val activeCount = config.providers.count { it.enabled && it.normalizedBaseUrl().isNotBlank() }
-            val localIp = GatewayRuntimeState.getLocalIpAddress()
             GatewayRuntimeState.setStatus(
                 GatewayStatus.Running(
                     port = config.port,
                     activeProvidersCount = activeCount,
-                    startedAtMs = System.currentTimeMillis()
+                    startedAtMs = System.currentTimeMillis(),
+                    forcedLocal = forcedLocal
                 ),
                 configFingerprint = config.runtimeFingerprint()
             )
-            updateNotification("http://$localIp:${config.port} • Провайдеров: $activeCount")
+            updateNotification(NOTIF_RESERVE_ACTIVE)
         } catch (e: Exception) {
-            stopGatewayInternal()
+            stopGatewayInternal(resetStatus = false)
             val errorMsg = e.message ?: "Не удалось запустить сервер на порту ${config.port}"
             GatewayRuntimeState.setStatus(GatewayStatus.Error(errorMsg))
             updateNotification("Ошибка: $errorMsg")
         }
     }
 
-    private fun stopGatewayInternal() {
+    private fun stopGatewayInternal(resetStatus: Boolean) {
+        masterWatchdogJob?.cancel()
+        masterWatchdogJob = null
+
         gatewayServer?.stop()
         gatewayServer = null
 
@@ -212,28 +364,38 @@ class GatewayService : Service() {
         wakeLock = null
 
         GatewayRuntimeState.setLocksState(wifiHeld = false, wakeHeld = false)
-        if (GatewayRuntimeState.status.value !is GatewayStatus.Error) {
+        if (resetStatus) {
             GatewayRuntimeState.setStatus(GatewayStatus.Stopped)
         }
     }
 
     override fun onDestroy() {
-        stopGatewayInternal()
+        stopGatewayInternal(resetStatus = true)
         serviceScope.cancel()
         super.onDestroy()
     }
 
-    private fun createNotificationChannel() {
+    private fun createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
+            val manager = getSystemService(NotificationManager::class.java) ?: return
+
+            val serviceChannel = NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.notif_channel_name),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = getString(R.string.notif_channel_desc)
             }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager?.createNotificationChannel(channel)
+            manager.createNotificationChannel(serviceChannel)
+
+            val pairingChannel = NotificationChannel(
+                PAIRING_CHANNEL_ID,
+                "Запросы Zero Trust QR",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Уведомления о новых неавторизованных клиентах для подтверждения по QR"
+            }
+            manager.createNotificationChannel(pairingChannel)
         }
     }
 

@@ -32,14 +32,18 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -76,7 +80,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.gateway.GatewayRequestLog
+import com.example.gateway.GatewayService
 import com.example.gateway.GatewayStatus
+import com.example.gateway.PendingPairingAttempt
 import com.example.ui.EndpointTestResult
 import com.example.ui.GatewayUiState
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -92,6 +98,9 @@ fun DashboardScreen(
     onStartGateway: () -> Unit,
     onStopGateway: () -> Unit,
     onRestartGateway: () -> Unit,
+    onForceLocalReserve: () -> Unit,
+    onRecheckMaster: () -> Unit,
+    onOpenQrDialog: (QrDialogRequest) -> Unit,
     onCopyUrl: (String) -> Unit,
     onTestEndpoint: (String) -> Unit,
     onClearLogs: () -> Unit,
@@ -108,6 +117,25 @@ fun DashboardScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (uiState.pendingPairingAttempts.isNotEmpty()) {
+                item(key = "zero_trust_alert") {
+                    ZeroTrustPendingBanner(
+                        latest = uiState.pendingPairingAttempts.first(),
+                        totalPending = uiState.pendingPairingAttempts.size,
+                        onOpenQr = { attempt ->
+                            onOpenQrDialog(
+                                QrDialogRequest(
+                                    initialDeviceName = attempt.deviceName,
+                                    initialIpAddress = attempt.ipAddress,
+                                    token = attempt.tempToken,
+                                    pendingAttemptId = attempt.id
+                                )
+                            )
+                        }
+                    )
+                }
+            }
+
             if (showNotificationPermissionBanner) {
                 item(key = "notif_banner") {
                     NotificationPermissionCard(onGrant = onRequestNotificationPermission)
@@ -120,6 +148,9 @@ fun DashboardScreen(
                     onStart = onStartGateway,
                     onStop = onStopGateway,
                     onRestart = onRestartGateway,
+                    onForceLocalReserve = onForceLocalReserve,
+                    onRecheckMaster = onRecheckMaster,
+                    onOpenQr = { onOpenQrDialog(QrDialogRequest()) },
                     onCopyUrl = { onCopyUrl(uiState.openAiBaseUrl) }
                 )
             }
@@ -199,21 +230,86 @@ fun DashboardScreen(
 }
 
 @Composable
+private fun ZeroTrustPendingBanner(
+    latest: PendingPairingAttempt,
+    totalPending: Int,
+    onOpenQr: (PendingPairingAttempt) -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("zero_trust_pending_banner"),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.WarningAmber,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(24.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (totalPending > 1) {
+                        "Новые запросы доступа ($totalPending)"
+                    } else {
+                        "Неавторизованный клиент (401)"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+                Text(
+                    text = "${latest.deviceName} • ${latest.ipAddress}",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                )
+            }
+            Button(
+                onClick = { onOpenQr(latest) },
+                modifier = Modifier.testTag("banner_open_qr_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.QrCode2,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("QR")
+            }
+        }
+    }
+}
+
+@Composable
 private fun HeroGatewayCard(
     uiState: GatewayUiState,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onRestart: () -> Unit,
+    onForceLocalReserve: () -> Unit,
+    onRecheckMaster: () -> Unit,
+    onOpenQr: () -> Unit,
     onCopyUrl: () -> Unit
 ) {
     val isRunning = uiState.status is GatewayStatus.Running
-    val isStarting = uiState.status is GatewayStatus.Starting
+    val isStandby = uiState.status is GatewayStatus.StandbyMasterOnline
+    val isBusy = uiState.status is GatewayStatus.Starting || uiState.status is GatewayStatus.CheckingMaster
     val isError = uiState.status is GatewayStatus.Error
 
     val glowColor = when {
-        isRunning -> MaterialTheme.colorScheme.primary
+        isStandby -> MaterialTheme.colorScheme.primary
+        isRunning -> MaterialTheme.colorScheme.tertiary
         isError -> MaterialTheme.colorScheme.error
-        isStarting -> MaterialTheme.colorScheme.tertiary
+        isBusy -> MaterialTheme.colorScheme.secondary
         else -> MaterialTheme.colorScheme.secondary
     }
 
@@ -238,12 +334,11 @@ private fun HeroGatewayCard(
         ),
         border = BorderStroke(
             width = 1.dp,
-            color = if (isRunning) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            } else if (isError) {
-                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
+            color = when {
+                isRunning -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+                isStandby -> MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                isError -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                else -> MaterialTheme.colorScheme.outlineVariant
             }
         )
     ) {
@@ -254,7 +349,7 @@ private fun HeroGatewayCard(
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                glowColor.copy(alpha = if (isRunning) 0.20f else 0.10f),
+                                glowColor.copy(alpha = if (isRunning || isStandby) 0.20f else 0.10f),
                                 Color.Transparent
                             ),
                             center = Offset(size.width * 0.85f, size.height * 0.15f),
@@ -263,9 +358,9 @@ private fun HeroGatewayCard(
                     )
                 }
                 .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Status Pill + Active Providers Count
+            // Status Pill + Trusted Clients Count
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -286,12 +381,16 @@ private fun HeroGatewayCard(
                                 .size(8.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    glowColor.copy(alpha = if (isRunning || isStarting) pulseAlpha else 0.9f)
+                                    glowColor.copy(
+                                        alpha = if (isRunning || isStandby || isBusy) pulseAlpha else 0.9f
+                                    )
                                 )
                         )
                         Text(
                             text = when (uiState.status) {
                                 is GatewayStatus.Running -> stringResource(R.string.status_running)
+                                is GatewayStatus.StandbyMasterOnline -> stringResource(R.string.status_master_online)
+                                is GatewayStatus.CheckingMaster -> stringResource(R.string.status_checking_master)
                                 is GatewayStatus.Starting -> stringResource(R.string.status_starting)
                                 is GatewayStatus.Stopped -> stringResource(R.string.status_stopped)
                                 is GatewayStatus.Error -> stringResource(R.string.status_error)
@@ -302,45 +401,95 @@ private fun HeroGatewayCard(
                     }
                 }
 
-                val enabledCount = uiState.config.providers.count { it.enabled }
                 Text(
-                    text = "Провайдеров: $enabledCount",
+                    text = "Клиентов: ${uiState.config.approvedClients.size}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            // Endpoint Monospace Display
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "OPENAI BASE URL",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            // Standby Master PC Online Details OR Local Reserve Endpoint Display
+            if (uiState.status is GatewayStatus.StandbyMasterOnline) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
                 ) {
-                    Text(
-                        text = uiState.openAiBaseUrl,
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 18.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = onCopyUrl,
-                        modifier = Modifier.testTag("copy_base_url_button")
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.ContentCopy,
-                            contentDescription = stringResource(R.string.action_copy_url),
-                            tint = MaterialTheme.colorScheme.secondary
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DesktopWindows,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = GatewayService.NOTIF_MASTER_ONLINE,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        Text(
+                            text = "Мониторинг: ${uiState.status.masterHealthUrl}",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                         )
+                        Text(
+                            text = "Локальный Ktor не запущен. При отключении ПК резерв на порту :${uiState.config.port} включится автоматически.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                        )
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (isRunning) {
+                            GatewayService.NOTIF_RESERVE_ACTIVE
+                        } else {
+                            "OPENAI RESERVE BASE URL"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isRunning) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = uiState.openAiBaseUrl,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onCopyUrl,
+                            modifier = Modifier.testTag("copy_base_url_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = stringResource(R.string.action_copy_url),
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                        }
                     }
                 }
             }
@@ -359,12 +508,12 @@ private fun HeroGatewayCard(
                 }
             }
 
-            // Primary Controls
+            // Primary Controls Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (isRunning) {
+                if (isRunning || isStandby) {
                     Button(
                         onClick = onStop,
                         modifier = Modifier
@@ -390,7 +539,21 @@ private fun HeroGatewayCard(
                     }
 
                     FilledTonalButton(
-                        onClick = onRestart,
+                        onClick = onOpenQr,
+                        modifier = Modifier
+                            .height(50.dp)
+                            .testTag("hero_qr_button"),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.QrCode2,
+                            contentDescription = stringResource(R.string.clients_generate_qr),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    FilledTonalButton(
+                        onClick = if (isStandby) onRecheckMaster else onRestart,
                         modifier = Modifier
                             .height(50.dp)
                             .testTag("restart_gateway_button"),
@@ -405,14 +568,14 @@ private fun HeroGatewayCard(
                 } else {
                     Button(
                         onClick = onStart,
-                        enabled = !isStarting,
+                        enabled = !isBusy,
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .height(50.dp)
                             .testTag("start_gateway_button"),
                         shape = MaterialTheme.shapes.medium
                     ) {
-                        if (isStarting) {
+                        if (isBusy) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
@@ -431,6 +594,34 @@ private fun HeroGatewayCard(
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
+
+                    FilledTonalButton(
+                        onClick = onOpenQr,
+                        modifier = Modifier
+                            .height(50.dp)
+                            .testTag("hero_qr_button"),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.QrCode2,
+                            contentDescription = stringResource(R.string.clients_generate_qr),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            // Secondary action when in Standby: allow forcing local reserve server for testing
+            if (isStandby) {
+                OutlinedButton(
+                    onClick = onForceLocalReserve,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("force_local_reserve_button"),
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Text(stringResource(R.string.action_force_local))
                 }
             }
         }
@@ -524,6 +715,11 @@ private fun TelemetryStrip(uiState: GatewayUiState) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         TelemetryChip(
+            icon = Icons.Filled.Security,
+            label = "Zero Trust: ${uiState.config.approvedClients.size}",
+            active = uiState.config.approvedClients.isNotEmpty()
+        )
+        TelemetryChip(
             icon = Icons.Filled.Wifi,
             label = if (uiState.wifiLockHeld) "WifiLock ON" else "WifiLock OFF",
             active = uiState.wifiLockHeld
@@ -548,6 +744,14 @@ private fun TelemetryStrip(uiState: GatewayUiState) {
             label = "Запросов: ${uiState.totalRequests}",
             active = uiState.totalRequests > 0
         )
+        if (uiState.unauthorizedCount > 0) {
+            TelemetryChip(
+                icon = Icons.Filled.WarningAmber,
+                label = "401 Блок: ${uiState.unauthorizedCount}",
+                active = true,
+                accentColor = MaterialTheme.colorScheme.error
+            )
+        }
         if (uiState.failoverCount > 0) {
             TelemetryChip(
                 icon = Icons.Outlined.Bolt,
@@ -632,7 +836,7 @@ private fun EndpointsTesterCard(
             EndpointRow(
                 method = "GET",
                 path = "/health",
-                description = "Проверка готовности сервера",
+                description = "Статус резервного узла (galaxy-a02-reserve)",
                 canTest = true,
                 isRunning = isRunning,
                 result = testResults["/health"],
@@ -662,7 +866,7 @@ private fun EndpointsTesterCard(
             EndpointRow(
                 method = "POST",
                 path = "/v1/chat/completions",
-                description = "OpenAI-маршрутизация, SSE-стриминг и failover",
+                description = "Zero Trust Bearer + SSE-стриминг и failover",
                 canTest = false,
                 isRunning = isRunning,
                 result = null,
@@ -836,6 +1040,7 @@ private fun RequestLogItem(entry: GatewayRequestLog) {
     val timeFormatter = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     val statusColor = when {
         entry.statusCode in 200..299 -> MaterialTheme.colorScheme.primary
+        entry.statusCode == 401 -> MaterialTheme.colorScheme.tertiary
         entry.statusCode in 400..499 -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.error
     }
@@ -897,7 +1102,11 @@ private fun RequestLogItem(entry: GatewayRequestLog) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val metaText = buildString {
-                    if (!entry.model.isNullOrBlank()) append("model: ${entry.model}")
+                    if (!entry.clientLabel.isNullOrBlank()) append(entry.clientLabel)
+                    if (!entry.model.isNullOrBlank()) {
+                        if (isNotEmpty()) append(" • ")
+                        append("model: ${entry.model}")
+                    }
                     if (!entry.providerName.isNullOrBlank()) {
                         if (isNotEmpty()) append(" → ")
                         append(entry.providerName)
@@ -928,7 +1137,11 @@ private fun RequestLogItem(entry: GatewayRequestLog) {
                     text = entry.errorMessage,
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.error,
+                    color = if (entry.statusCode == 401) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
