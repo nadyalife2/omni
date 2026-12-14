@@ -11,7 +11,7 @@ class BootReceiver : BroadcastReceiver() {
             action == "android.intent.action.QUICKBOOT_POWERON"
         ) {
             val config = GatewayConfigRepository(context).loadConfig()
-            if (config.autoStartOnBoot) {
+            if (config.autoStartOnBoot && config.gatewayMode != GatewayMode.STANDBY_ONLY) {
                 GatewayService.start(context)
             }
         }

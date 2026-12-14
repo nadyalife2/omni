@@ -27,6 +27,7 @@ class GatewayConfigRepository(context: Context) {
             else -> GatewayConfig.DEFAULT_MASTER_HEALTH_URL
         }
 
+        val gatewayMode = GatewayMode.fromPref(prefs.getString(KEY_GATEWAY_MODE, GatewayMode.AUTO.prefValue))
         val providers = loadProviders()
         val approvedClients = loadApprovedClients()
         val autoStart = prefs.getBoolean(KEY_AUTO_START_ON_BOOT, true)
@@ -36,6 +37,7 @@ class GatewayConfigRepository(context: Context) {
         return GatewayConfig(
             port = validPort,
             masterHostUrl = masterUrl,
+            gatewayMode = gatewayMode,
             providers = providers,
             approvedClients = approvedClients,
             autoStartOnBoot = autoStart,
@@ -55,6 +57,10 @@ class GatewayConfigRepository(context: Context) {
         val clean = url.trim()
         require(isValidHttpUrl(clean)) { "Master health URL must start with http:// or https://" }
         prefs.edit().putString(KEY_MASTER_HEALTH_URL, clean).apply()
+    }
+
+    fun saveGatewayMode(mode: GatewayMode) {
+        prefs.edit().putString(KEY_GATEWAY_MODE, mode.prefValue).apply()
     }
 
     fun saveProviders(providers: List<ProviderEndpoint>) {
@@ -203,6 +209,7 @@ class GatewayConfigRepository(context: Context) {
         const val PREFS_NAME = "GatewayPrefs"
         const val KEY_SERVER_PORT = "server_port"
         const val KEY_MASTER_HEALTH_URL = "master_health_url"
+        const val KEY_GATEWAY_MODE = "gateway_mode"
         const val KEY_PROVIDERS_JSON = "providers_json"
         const val KEY_APPROVED_CLIENTS_JSON = "approved_clients_json"
         const val KEY_AUTO_START_ON_BOOT = "auto_start_on_boot"

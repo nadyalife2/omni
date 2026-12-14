@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.gateway.GatewayMode
 import com.example.gateway.GatewayStatus
 import com.example.ui.GatewayViewModel
 import com.example.ui.screens.ClientsScreen
@@ -238,30 +239,42 @@ private fun EdgeGatewayApp(viewModel: GatewayViewModel) {
                             )
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = when (uiState.status) {
-                                    is GatewayStatus.Running -> MaterialTheme.colorScheme.tertiaryContainer
+                                color = when (val st = uiState.status) {
+                                    is GatewayStatus.Running -> if (st.forcedLocal) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiaryContainer
+                                    }
                                     is GatewayStatus.StandbyMasterOnline -> MaterialTheme.colorScheme.primaryContainer
                                     else -> MaterialTheme.colorScheme.surfaceContainerHigh
                                 },
                                 border = BorderStroke(
                                     1.dp,
-                                    when (uiState.status) {
-                                        is GatewayStatus.Running -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
+                                    when (val st = uiState.status) {
+                                        is GatewayStatus.Running -> if (st.forcedLocal) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                        } else {
+                                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
+                                        }
                                         is GatewayStatus.StandbyMasterOnline -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                                         else -> MaterialTheme.colorScheme.outlineVariant
                                     }
                                 )
                             ) {
                                 Text(
-                                    text = if (uiState.status is GatewayStatus.StandbyMasterOnline) {
-                                        "STANDBY"
-                                    } else {
-                                        ":${uiState.activePort}"
+                                    text = when (uiState.status) {
+                                        is GatewayStatus.StandbyMasterOnline -> "STANDBY"
+                                        is GatewayStatus.PassiveSleep -> "OFF"
+                                        else -> ":${uiState.activePort}"
                                     },
                                     fontFamily = JetBrainsMonoFamily,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = when (uiState.status) {
-                                        is GatewayStatus.Running -> MaterialTheme.colorScheme.tertiary
+                                    color = when (val st = uiState.status) {
+                                        is GatewayStatus.Running -> if (st.forcedLocal) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.tertiary
+                                        }
                                         is GatewayStatus.StandbyMasterOnline -> MaterialTheme.colorScheme.primary
                                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
@@ -354,8 +367,26 @@ private fun EdgeGatewayApp(viewModel: GatewayViewModel) {
                         },
                         onStopGateway = { viewModel.stopGateway() },
                         onRestartGateway = { viewModel.restartGateway() },
-                        onForceLocalReserve = { viewModel.forceLocalReserve() },
+                        onForceLocalReserve = {
+                            viewModel.forceLocalReserve()
+                            showMessage("Режим: Всегда запущен (ALWAYS_LOCAL)")
+                        },
                         onRecheckMaster = { viewModel.recheckMasterPc() },
+                        onSelectGatewayMode = { mode ->
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !hasNotificationPermission &&
+                                mode != GatewayMode.STANDBY_ONLY
+                            ) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            viewModel.setGatewayMode(mode)
+                            val modeName = when (mode) {
+                                GatewayMode.AUTO -> "Авто (Failover)"
+                                GatewayMode.ALWAYS_LOCAL -> "Всегда запущен (Локальный)"
+                                GatewayMode.STANDBY_ONLY -> "Выключен (Пассивный сон)"
+                            }
+                            showMessage("Режим применён: $modeName")
+                        },
                         onOpenQrDialog = { req -> activeQrRequest = req },
                         onCopyUrl = { url -> copyToClipboard("Gateway URL", url) },
                         onTestEndpoint = { path -> viewModel.testLocalEndpoint(path) },
@@ -409,6 +440,21 @@ private fun EdgeGatewayApp(viewModel: GatewayViewModel) {
 
                     GatewayTab.Settings -> SettingsScreen(
                         uiState = uiState,
+                        onSelectGatewayMode = { mode ->
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !hasNotificationPermission &&
+                                mode != GatewayMode.STANDBY_ONLY
+                            ) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            viewModel.setGatewayMode(mode)
+                            val modeName = when (mode) {
+                                GatewayMode.AUTO -> "Авто (Failover)"
+                                GatewayMode.ALWAYS_LOCAL -> "Всегда запущен (Локальный)"
+                                GatewayMode.STANDBY_ONLY -> "Выключен (Пассивный сон)"
+                            }
+                            showMessage("Режим применён: $modeName")
+                        },
                         onSavePort = { port ->
                             val wasRunning = uiState.status is GatewayStatus.Running
                             viewModel.savePort(port, restartIfRunning = true)

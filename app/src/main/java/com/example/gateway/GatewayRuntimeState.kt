@@ -87,6 +87,7 @@ object GatewayRuntimeState {
         if (newStatus is GatewayStatus.Running) {
             _runningConfigFingerprint.value = configFingerprint
         } else if (newStatus is GatewayStatus.Stopped ||
+            newStatus is GatewayStatus.PassiveSleep ||
             newStatus is GatewayStatus.Error ||
             newStatus is GatewayStatus.StandbyMasterOnline
         ) {

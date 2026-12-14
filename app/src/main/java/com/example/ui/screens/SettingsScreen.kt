@@ -62,7 +62,9 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.gateway.GatewayConfig
 import com.example.gateway.GatewayConfigRepository
+import com.example.gateway.GatewayMode
 import com.example.ui.GatewayUiState
+import com.example.ui.components.GatewayModeSelectorCard
 import com.example.ui.theme.JetBrainsMonoFamily
 
 private val QUICK_PORTS = listOf(20129, 8080, 11434, 3000)
@@ -71,6 +73,7 @@ private val QUICK_PORTS = listOf(20129, 8080, 11434, 3000)
 @Composable
 fun SettingsScreen(
     uiState: GatewayUiState,
+    onSelectGatewayMode: (GatewayMode) -> Unit,
     onSavePort: (Int) -> Unit,
     onSaveMasterHealthUrl: (String) -> Unit,
     onUpdateServiceFlags: (autoStartOnBoot: Boolean, keepWifiLock: Boolean, keepWakeLock: Boolean) -> Unit,
@@ -124,6 +127,13 @@ fun SettingsScreen(
                     text = stringResource(R.string.settings_title),
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+
+            item(key = "settings_gateway_mode") {
+                GatewayModeSelectorCard(
+                    selectedMode = uiState.config.gatewayMode,
+                    onSelectMode = onSelectGatewayMode
                 )
             }
 

@@ -38,9 +38,21 @@ data class PendingPairingAttempt(
     val attemptedAt: Long = System.currentTimeMillis()
 )
 
+enum class GatewayMode(val prefValue: String) {
+    AUTO("AUTO"),
+    ALWAYS_LOCAL("ALWAYS_LOCAL"),
+    STANDBY_ONLY("STANDBY_ONLY");
+
+    companion object {
+        fun fromPref(raw: String?): GatewayMode =
+            entries.firstOrNull { it.prefValue.equals(raw?.trim(), ignoreCase = true) } ?: AUTO
+    }
+}
+
 data class GatewayConfig(
     val port: Int = DEFAULT_PORT,
     val masterHostUrl: String = DEFAULT_MASTER_HEALTH_URL,
+    val gatewayMode: GatewayMode = GatewayMode.AUTO,
     val providers: List<ProviderEndpoint> = emptyList(),
     val approvedClients: List<ConnectedClient> = emptyList(),
     val autoStartOnBoot: Boolean = true,
@@ -51,7 +63,7 @@ data class GatewayConfig(
         val activeProviders = providers.filter { it.enabled }.map {
             listOf(it.normalizedBaseUrl(), it.apiKey.trim(), it.models, it.name)
         }
-        return listOf(port, masterHostUrl.trim(), activeProviders, keepWifiLock, keepWakeLock).hashCode()
+        return listOf(port, masterHostUrl.trim(), gatewayMode, activeProviders, keepWifiLock, keepWakeLock).hashCode()
     }
 
     companion object {
@@ -64,6 +76,7 @@ data class GatewayConfig(
 
 sealed interface GatewayStatus {
     data object Stopped : GatewayStatus
+    data object PassiveSleep : GatewayStatus
     data object CheckingMaster : GatewayStatus
     data object Starting : GatewayStatus
     data class StandbyMasterOnline(

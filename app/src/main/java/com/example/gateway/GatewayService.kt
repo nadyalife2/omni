@@ -58,6 +58,10 @@ class GatewayService : Service() {
             "🟢 OmniRoute уже запущен на основном ПК (192.168.31.123). Резерв в ожидании."
         const val NOTIF_RESERVE_ACTIVE =
             "🟡 ПК недоступен. Резервный OmniRoute активирован на Galaxy A02!"
+        const val NOTIF_ALWAYS_LOCAL =
+            "🟢 Локальный OmniRoute принудительно запущен на Galaxy A02"
+        const val NOTIF_STANDBY_ONLY =
+            "💤 Шлюз в пассивном режиме (сервер отключён)"
 
         private const val NOTIF_ID = 1001
         private const val PAIRING_NOTIF_ID = 1002
@@ -124,9 +128,13 @@ class GatewayService : Service() {
             ACTION_FORCE_LOCAL -> {
                 promoteToForeground(getString(R.string.status_starting))
                 serviceScope.launch {
-                    lifecycleMutex.withLock {
+                    val shouldStopSelf = lifecycleMutex.withLock {
                         stopGatewayInternal(resetStatus = false)
-                        startWithMode(skipMasterCheck = true)
+                        startWithMode(forceLocalOverride = true)
+                    }
+                    if (shouldStopSelf) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
                     }
                 }
                 return START_STICKY
@@ -135,9 +143,13 @@ class GatewayService : Service() {
             ACTION_RESTART, ACTION_RECHECK_MASTER -> {
                 promoteToForeground(getString(R.string.status_checking_master))
                 serviceScope.launch {
-                    lifecycleMutex.withLock {
+                    val shouldStopSelf = lifecycleMutex.withLock {
                         stopGatewayInternal(resetStatus = false)
-                        startWithMode(skipMasterCheck = false)
+                        startWithMode(forceLocalOverride = false)
+                    }
+                    if (shouldStopSelf) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
                     }
                 }
                 return START_STICKY
@@ -146,9 +158,13 @@ class GatewayService : Service() {
             else -> {
                 promoteToForeground(getString(R.string.status_checking_master))
                 serviceScope.launch {
-                    lifecycleMutex.withLock {
-                        if (gatewayServer != null) return@withLock
-                        startWithMode(skipMasterCheck = false)
+                    val shouldStopSelf = lifecycleMutex.withLock {
+                        if (gatewayServer != null) return@withLock false
+                        startWithMode(forceLocalOverride = false)
+                    }
+                    if (shouldStopSelf) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
                     }
                 }
                 return START_STICKY
@@ -247,32 +263,62 @@ class GatewayService : Service() {
         }
     }
 
-    private fun startWithMode(skipMasterCheck: Boolean) {
+    /**
+     * Returns true if the service should enter passive sleep (STANDBY_ONLY) and stopSelf().
+     */
+    private fun startWithMode(forceLocalOverride: Boolean): Boolean {
         val repo = GatewayConfigRepository(applicationContext)
         val config = repo.loadConfig()
 
         GatewayRuntimeState.syncApprovedClients(config.approvedClients)
-        acquireSystemLocks(config)
 
-        if (!skipMasterCheck) {
-            GatewayRuntimeState.setStatus(GatewayStatus.CheckingMaster)
-            val masterAlive = checkMasterPcHealthy(config.masterHostUrl)
-            if (masterAlive) {
-                // Master PC is reachable (HTTP 200) -> stay in standby, do NOT start local server
-                GatewayRuntimeState.setStatus(
-                    GatewayStatus.StandbyMasterOnline(
-                        masterHealthUrl = config.masterHostUrl,
-                        checkedAtMs = System.currentTimeMillis()
-                    )
+        val effectiveMode = if (forceLocalOverride) GatewayMode.ALWAYS_LOCAL else config.gatewayMode
+
+        when (effectiveMode) {
+            GatewayMode.STANDBY_ONLY -> {
+                // Passive sleep: never start local server, release locks, and stop foreground service
+                stopGatewayInternal(resetStatus = false)
+                GatewayRuntimeState.setStatus(GatewayStatus.PassiveSleep)
+                return true
+            }
+
+            GatewayMode.ALWAYS_LOCAL -> {
+                // Ignore Master PC status and always start local Ktor server on configured port
+                acquireSystemLocks(config)
+                startLocalReserveServer(
+                    config = config,
+                    forcedLocal = true,
+                    activeNotificationText = NOTIF_ALWAYS_LOCAL
                 )
-                updateNotification(NOTIF_MASTER_ONLINE)
-                startMasterWatchdog(config.masterHostUrl)
-                return
+                return false
+            }
+
+            GatewayMode.AUTO -> {
+                acquireSystemLocks(config)
+                GatewayRuntimeState.setStatus(GatewayStatus.CheckingMaster)
+                val masterAlive = checkMasterPcHealthy(config.masterHostUrl)
+                if (masterAlive) {
+                    // Master PC is reachable (HTTP 200) -> stay in standby, do NOT start local server
+                    GatewayRuntimeState.setStatus(
+                        GatewayStatus.StandbyMasterOnline(
+                            masterHealthUrl = config.masterHostUrl,
+                            checkedAtMs = System.currentTimeMillis()
+                        )
+                    )
+                    updateNotification(NOTIF_MASTER_ONLINE)
+                    startMasterWatchdog(config.masterHostUrl)
+                    return false
+                }
+
+                // Master PC unavailable -> launch local Ktor CIO AiGatewayServer as reserve
+                startLocalReserveServer(
+                    config = config,
+                    forcedLocal = false,
+                    activeNotificationText = NOTIF_RESERVE_ACTIVE
+                )
+                return false
             }
         }
-
-        // Master PC unavailable (or forced local reserve) -> launch local Ktor CIO AiGatewayServer
-        startLocalReserveServer(config, forcedLocal = skipMasterCheck)
     }
 
     private fun startMasterWatchdog(masterHealthUrl: String) {
@@ -287,8 +333,14 @@ class GatewayService : Service() {
                             GatewayRuntimeState.status.value is GatewayStatus.StandbyMasterOnline
                         ) {
                             val latestConfig = GatewayConfigRepository(applicationContext).loadConfig()
-                            GatewayRuntimeState.syncApprovedClients(latestConfig.approvedClients)
-                            startLocalReserveServer(latestConfig, forcedLocal = false)
+                            if (latestConfig.gatewayMode == GatewayMode.AUTO) {
+                                GatewayRuntimeState.syncApprovedClients(latestConfig.approvedClients)
+                                startLocalReserveServer(
+                                    config = latestConfig,
+                                    forcedLocal = false,
+                                    activeNotificationText = NOTIF_RESERVE_ACTIVE
+                                )
+                            }
                         }
                     }
                     break
@@ -304,7 +356,11 @@ class GatewayService : Service() {
         }
     }
 
-    private fun startLocalReserveServer(config: GatewayConfig, forcedLocal: Boolean) {
+    private fun startLocalReserveServer(
+        config: GatewayConfig,
+        forcedLocal: Boolean,
+        activeNotificationText: String
+    ) {
         masterWatchdogJob?.cancel()
         masterWatchdogJob = null
 
@@ -337,7 +393,7 @@ class GatewayService : Service() {
                 ),
                 configFingerprint = config.runtimeFingerprint()
             )
-            updateNotification(NOTIF_RESERVE_ACTIVE)
+            updateNotification(activeNotificationText)
         } catch (e: Exception) {
             stopGatewayInternal(resetStatus = false)
             val errorMsg = e.message ?: "Не удалось запустить сервер на порту ${config.port}"
@@ -372,7 +428,8 @@ class GatewayService : Service() {
     }
 
     override fun onDestroy() {
-        stopGatewayInternal(resetStatus = true)
+        val preserveSleep = GatewayRuntimeState.status.value is GatewayStatus.PassiveSleep
+        stopGatewayInternal(resetStatus = !preserveSleep)
         serviceScope.cancel()
         super.onDestroy()
     }

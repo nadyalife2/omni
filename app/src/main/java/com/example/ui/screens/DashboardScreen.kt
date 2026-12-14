@@ -79,12 +79,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.gateway.GatewayMode
 import com.example.gateway.GatewayRequestLog
 import com.example.gateway.GatewayService
 import com.example.gateway.GatewayStatus
 import com.example.gateway.PendingPairingAttempt
 import com.example.ui.EndpointTestResult
 import com.example.ui.GatewayUiState
+import com.example.ui.components.GatewayModeSelectorCard
 import com.example.ui.theme.JetBrainsMonoFamily
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -100,6 +102,7 @@ fun DashboardScreen(
     onRestartGateway: () -> Unit,
     onForceLocalReserve: () -> Unit,
     onRecheckMaster: () -> Unit,
+    onSelectGatewayMode: (GatewayMode) -> Unit,
     onOpenQrDialog: (QrDialogRequest) -> Unit,
     onCopyUrl: (String) -> Unit,
     onTestEndpoint: (String) -> Unit,
@@ -152,6 +155,13 @@ fun DashboardScreen(
                     onRecheckMaster = onRecheckMaster,
                     onOpenQr = { onOpenQrDialog(QrDialogRequest()) },
                     onCopyUrl = { onCopyUrl(uiState.openAiBaseUrl) }
+                )
+            }
+
+            item(key = "gateway_mode_selector") {
+                GatewayModeSelectorCard(
+                    selectedMode = uiState.config.gatewayMode,
+                    onSelectMode = onSelectGatewayMode
                 )
             }
 
@@ -300,16 +310,20 @@ private fun HeroGatewayCard(
     onOpenQr: () -> Unit,
     onCopyUrl: () -> Unit
 ) {
-    val isRunning = uiState.status is GatewayStatus.Running
+    val runningStatus = uiState.status as? GatewayStatus.Running
+    val isRunning = runningStatus != null
+    val isAlwaysLocal = runningStatus?.forcedLocal == true
     val isStandby = uiState.status is GatewayStatus.StandbyMasterOnline
+    val isPassiveSleep = uiState.status is GatewayStatus.PassiveSleep
     val isBusy = uiState.status is GatewayStatus.Starting || uiState.status is GatewayStatus.CheckingMaster
     val isError = uiState.status is GatewayStatus.Error
 
     val glowColor = when {
-        isStandby -> MaterialTheme.colorScheme.primary
+        isStandby || isAlwaysLocal -> MaterialTheme.colorScheme.primary
         isRunning -> MaterialTheme.colorScheme.tertiary
         isError -> MaterialTheme.colorScheme.error
         isBusy -> MaterialTheme.colorScheme.secondary
+        isPassiveSleep -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.secondary
     }
 
@@ -387,9 +401,14 @@ private fun HeroGatewayCard(
                                 )
                         )
                         Text(
-                            text = when (uiState.status) {
-                                is GatewayStatus.Running -> stringResource(R.string.status_running)
+                            text = when (val st = uiState.status) {
+                                is GatewayStatus.Running -> if (st.forcedLocal) {
+                                    stringResource(R.string.status_always_local)
+                                } else {
+                                    stringResource(R.string.status_running)
+                                }
                                 is GatewayStatus.StandbyMasterOnline -> stringResource(R.string.status_master_online)
+                                is GatewayStatus.PassiveSleep -> stringResource(R.string.status_passive_sleep)
                                 is GatewayStatus.CheckingMaster -> stringResource(R.string.status_checking_master)
                                 is GatewayStatus.Starting -> stringResource(R.string.status_starting)
                                 is GatewayStatus.Stopped -> stringResource(R.string.status_stopped)
@@ -453,16 +472,17 @@ private fun HeroGatewayCard(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = if (isRunning) {
-                            GatewayService.NOTIF_RESERVE_ACTIVE
-                        } else {
-                            "OPENAI RESERVE BASE URL"
+                        text = when {
+                            isAlwaysLocal -> GatewayService.NOTIF_ALWAYS_LOCAL
+                            isRunning -> GatewayService.NOTIF_RESERVE_ACTIVE
+                            isPassiveSleep -> GatewayService.NOTIF_STANDBY_ONLY
+                            else -> "OPENAI RESERVE BASE URL"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isRunning) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                        color = when {
+                            isAlwaysLocal -> MaterialTheme.colorScheme.primary
+                            isRunning -> MaterialTheme.colorScheme.tertiary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
                     Row(

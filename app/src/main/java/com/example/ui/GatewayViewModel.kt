@@ -8,6 +8,7 @@ import com.example.gateway.BatteryTelemetry
 import com.example.gateway.ConnectedClient
 import com.example.gateway.GatewayConfig
 import com.example.gateway.GatewayConfigRepository
+import com.example.gateway.GatewayMode
 import com.example.gateway.GatewayRequestLog
 import com.example.gateway.GatewayRuntimeState
 import com.example.gateway.GatewayService
@@ -189,9 +190,19 @@ class GatewayViewModel(application: Application) : AndroidViewModel(application)
         GatewayService.restart(getApplication())
     }
 
-    fun forceLocalReserve() {
+    fun setGatewayMode(mode: GatewayMode) {
+        repo.saveGatewayMode(mode)
+        _config.value = repo.loadConfig()
         refreshTelemetry()
-        GatewayService.forceLocal(getApplication())
+        if (mode == GatewayMode.STANDBY_ONLY) {
+            GatewayService.restart(getApplication())
+        } else {
+            GatewayService.restart(getApplication())
+        }
+    }
+
+    fun forceLocalReserve() {
+        setGatewayMode(GatewayMode.ALWAYS_LOCAL)
     }
 
     fun recheckMasterPc() {
@@ -203,7 +214,7 @@ class GatewayViewModel(application: Application) : AndroidViewModel(application)
         repo.savePort(port)
         _config.value = repo.loadConfig()
         if (restartIfRunning && GatewayRuntimeState.status.value is GatewayStatus.Running) {
-            GatewayService.forceLocal(getApplication())
+            GatewayService.restart(getApplication())
         }
     }
 

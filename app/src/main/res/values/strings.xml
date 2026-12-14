@@ -9,11 +9,22 @@
 
     <!-- Status & Controls -->
     <string name="status_running">Резервный шлюз активен</string>
+    <string name="status_always_local">Локальный шлюз активен</string>
     <string name="status_checking_master">Проверка главного ПК…</string>
     <string name="status_master_online">Основной ПК онлайн</string>
+    <string name="status_passive_sleep">Пассивный сон (выключен)</string>
     <string name="status_starting">Запуск сервера…</string>
     <string name="status_stopped">Шлюз остановлен</string>
     <string name="status_error">Ошибка запуска</string>
+
+    <!-- Gateway Mode Selector -->
+    <string name="gateway_mode_title">Режим работы шлюза</string>
+    <string name="gateway_mode_auto">Авто</string>
+    <string name="gateway_mode_auto_desc">Авто-Failover: проверяет главный ПК; запускает резерв только если ПК недоступен</string>
+    <string name="gateway_mode_always_local">Всегда запущен</string>
+    <string name="gateway_mode_always_local_desc">Игнорирует статус ПК и принудительно поднимает локальный Ktor-сервер</string>
+    <string name="gateway_mode_standby_only">Выключен</string>
+    <string name="gateway_mode_standby_only_desc">Пассивный сон: локальный сервер полностью отключён</string>
     <string name="action_start">Запустить</string>
     <string name="action_stop">Остановить</string>
     <string name="action_restart">Перезапустить</string>

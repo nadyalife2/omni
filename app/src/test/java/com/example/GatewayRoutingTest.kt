@@ -126,4 +126,23 @@ class GatewayRoutingTest {
         assertTrue(payload.contains("omni_tok_abc123"))
         assertTrue(payload.contains("galaxy-a02-reserve"))
     }
+
+    @Test
+    fun gatewayModeParsingAndPersistenceWork() {
+        assertEquals(com.example.gateway.GatewayMode.AUTO, com.example.gateway.GatewayMode.fromPref("AUTO"))
+        assertEquals(com.example.gateway.GatewayMode.ALWAYS_LOCAL, com.example.gateway.GatewayMode.fromPref("ALWAYS_LOCAL"))
+        assertEquals(com.example.gateway.GatewayMode.STANDBY_ONLY, com.example.gateway.GatewayMode.fromPref("STANDBY_ONLY"))
+        assertEquals(com.example.gateway.GatewayMode.AUTO, com.example.gateway.GatewayMode.fromPref(null))
+        assertEquals(com.example.gateway.GatewayMode.AUTO, com.example.gateway.GatewayMode.fromPref("unknown"))
+
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val repo = GatewayConfigRepository(context)
+        assertEquals(com.example.gateway.GatewayMode.AUTO, repo.loadConfig().gatewayMode)
+
+        repo.saveGatewayMode(com.example.gateway.GatewayMode.ALWAYS_LOCAL)
+        assertEquals(com.example.gateway.GatewayMode.ALWAYS_LOCAL, repo.loadConfig().gatewayMode)
+
+        repo.saveGatewayMode(com.example.gateway.GatewayMode.STANDBY_ONLY)
+        assertEquals(com.example.gateway.GatewayMode.STANDBY_ONLY, repo.loadConfig().gatewayMode)
+    }
 }
