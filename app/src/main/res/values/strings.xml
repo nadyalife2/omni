@@ -77,7 +77,7 @@
     <string name="settings_port_label">Порт сервера (1024–65535)</string>
     <string name="settings_port_error">Введите число от 1024 до 65535</string>
     <string name="settings_apply_port">Сохранить порт</string>
-    <string name="settings_master_url_label">URL проверки главного ПК (/health)</string>
+    <string name="settings_master_url_label">URL проверки главного ПК (/v1/models)</string>
     <string name="settings_master_url_error">Введите корректный http:// или https:// URL</string>
     <string name="settings_apply_master_url">Сохранить адрес ПК</string>
     <string name="settings_service_section">Фоновая служба 24/7</string>

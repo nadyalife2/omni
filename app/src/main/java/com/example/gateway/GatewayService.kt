@@ -42,9 +42,9 @@ class GatewayService : Service() {
     private var masterWatchdogJob: Job? = null
 
     private val healthCheckClient = OkHttpClient.Builder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(3, TimeUnit.SECONDS)
-        .writeTimeout(3, TimeUnit.SECONDS)
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(2, TimeUnit.SECONDS)
+        .writeTimeout(2, TimeUnit.SECONDS)
         .build()
 
     companion object {
@@ -54,8 +54,10 @@ class GatewayService : Service() {
         const val ACTION_FORCE_LOCAL = "com.example.gateway.FORCE_LOCAL_GATEWAY"
         const val ACTION_RECHECK_MASTER = "com.example.gateway.RECHECK_MASTER"
 
-        const val NOTIF_MASTER_ONLINE = "🟢 OmniRoute уже запущен на основном ПК"
-        const val NOTIF_RESERVE_ACTIVE = "🟡 Резервный OmniRoute активирован на Galaxy A02"
+        const val NOTIF_MASTER_ONLINE =
+            "🟢 OmniRoute уже запущен на основном ПК (192.168.31.123). Резерв в ожидании."
+        const val NOTIF_RESERVE_ACTIVE =
+            "🟡 ПК недоступен. Резервный OmniRoute активирован на Galaxy A02!"
 
         private const val NOTIF_ID = 1001
         private const val PAIRING_NOTIF_ID = 1002
@@ -186,7 +188,7 @@ class GatewayService : Service() {
 
         val notification = NotificationCompat.Builder(this, PAIRING_CHANNEL_ID)
             .setContentTitle("Запрос доступа Zero Trust")
-            .setContentText("$clientName ($clientIp) — откройте QR-код для подтверждения")
+            .setContentText("⚠️ Запрос доступа от $clientName ($clientIp). Требуется подтверждение!")
             .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

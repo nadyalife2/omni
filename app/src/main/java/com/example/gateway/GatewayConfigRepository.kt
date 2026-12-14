@@ -19,10 +19,13 @@ class GatewayConfigRepository(context: Context) {
             GatewayConfig.DEFAULT_PORT
         }
 
-        val masterUrl = prefs.getString(KEY_MASTER_HEALTH_URL, GatewayConfig.DEFAULT_MASTER_HEALTH_URL)
-            ?.trim()
-            ?.takeIf { isValidHttpUrl(it) }
-            ?: GatewayConfig.DEFAULT_MASTER_HEALTH_URL
+        val storedMasterUrl = prefs.getString(KEY_MASTER_HEALTH_URL, null)?.trim()
+        val masterUrl = when {
+            storedMasterUrl == null || storedMasterUrl == "http://192.168.31.123:20128/health" ->
+                GatewayConfig.DEFAULT_MASTER_HEALTH_URL
+            isValidHttpUrl(storedMasterUrl) -> storedMasterUrl
+            else -> GatewayConfig.DEFAULT_MASTER_HEALTH_URL
+        }
 
         val providers = loadProviders()
         val approvedClients = loadApprovedClients()

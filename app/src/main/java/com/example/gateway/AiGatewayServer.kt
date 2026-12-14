@@ -161,12 +161,8 @@ class AiGatewayServer(
                         onNewUnpairedAttempt(clientIp, clientName, tempToken)
 
                         val unauthorizedJson = JSONObject().apply {
-                            put(
-                                "error",
-                                "Unauthorized device. Scan QR code on Samsung Galaxy A02 to approve access."
-                            )
+                            put("error", "Unauthorized device")
                             put("temp_token", tempToken)
-                            put("master_hint", masterHostUrl)
                         }.toString()
 
                         call.respondText(

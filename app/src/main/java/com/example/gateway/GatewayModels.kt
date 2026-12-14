@@ -58,7 +58,7 @@ data class GatewayConfig(
         const val DEFAULT_PORT = 20129
         const val MIN_PORT = 1024
         const val MAX_PORT = 65535
-        const val DEFAULT_MASTER_HEALTH_URL = "http://192.168.31.123:20128/health"
+        const val DEFAULT_MASTER_HEALTH_URL = "http://192.168.31.123:20128/v1/models"
     }
 }
 

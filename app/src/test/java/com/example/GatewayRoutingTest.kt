@@ -108,7 +108,11 @@ class GatewayRoutingTest {
     fun csvParsingUrlNormalizationAndQrPayload() {
         val models = GatewayConfigRepository.parseModelsCsv(" auto/best-fast, deepseek-chat , auto/best-fast , ")
         assertEquals(listOf("auto/best-fast", "deepseek-chat"), models)
-        assertTrue(GatewayConfigRepository.isValidHttpUrl("http://192.168.31.123:20128/health"))
+        assertTrue(GatewayConfigRepository.isValidHttpUrl("http://192.168.31.123:20128/v1/models"))
+        assertEquals(
+            "http://192.168.31.123:20128/v1/models",
+            com.example.gateway.GatewayConfig.DEFAULT_MASTER_HEALTH_URL
+        )
         val p = ProviderEndpoint(name = "Test", baseUrl = "http://192.168.1.2:8080/v1///", apiKey = "secret12345678")
         assertEquals("http://192.168.1.2:8080/v1", p.normalizedBaseUrl())
 
